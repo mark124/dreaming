@@ -26,7 +26,8 @@ How Anthropic handles that traffic is set by your Claude account's terms, not by
 **Web searches (off unless you turn them on).** If you set `"rem_web_search": true` in a project's
 `config.json`, `/dreaming:rem` checks whether its ideas already exist. The judge writes one generic
 line per surviving idea (at most 5), the controller filters them again, and a separate agent with
-no file access is given only those lines and searches with Claude Code's web search tool, at most
+no file access is passed only those lines (Claude Code may add some start-up context of its own,
+such as git status) and searches with Claude Code's web search tool, at most
 two searches per idea. Those lines, and
 the search words chosen from them, go to the search service. The agents are told to leave out
 names, companies, places and private details; that is an instruction, not a filter the plugin can

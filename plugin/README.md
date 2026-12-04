@@ -79,8 +79,11 @@ more creative.)
 **Prior-art search is off unless you turn it on** (`"rem_web_search": true`
 in the project's `config.json`; REM only). Then the judge writes a one-line,
 generic description of each surviving idea (at most 5); the controller
-filters those lines again, and a separate agent with no file access at all is
-given only those lines and runs up to two web searches per idea. It is a limited check: a search that finds nothing is not proof that
+filters those lines again, and a separate agent with no file access is passed
+only those lines and runs up to two web searches per idea. (Claude Code may
+still give any subagent some start-up context of its own, such as git status
+or managed policy files; `omitClaudeMd` needs Claude Code 2.1.271 or later.)
+Its results come back through your main Claude session, as data. It is a limited check: a search that finds nothing is not proof that
 nothing exists, and the one-line descriptions themselves are sent to the
 search service.
 

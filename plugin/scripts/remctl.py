@@ -169,29 +169,29 @@ class Filter:
         self.pats = privacy.patterns(skip)
         hidden = [p for p in Path(memory).rglob("*.md") if p.name.lower() in skip and privacy.safe_note(p, memory)]
         self.keys = privacy.fingerprints(hidden)
-        self.sentences = set()   # hashes of each longer sentence of a hidden note, not only whole lines
+        # Each longer sentence of a hidden note, normalized (kept in memory only), so a quote is
+        # caught anywhere inside a line, not only as a whole line.
+        self.sentences = set()
         for p in hidden:
             try:
                 text = p.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            for s in self.split(text):
-                self.sentences.add(self.key(s))
+            for s in re.split(r"(?<=[.!?;:])\s+|\n", text):
+                n = self.norm(s)
+                if len(n) >= 20:
+                    self.sentences.add(n)
 
     @staticmethod
-    def split(text):
-        return [s for s in (" ".join(x.split()).strip(" \"'`*>-") for x in
-                            re.split(r"(?<=[.!?;:])\s+|\n", text)) if len(s) >= 20]
-
-    @staticmethod
-    def key(s):
-        return privacy._line_key(s.rstrip(".!?;:"))
+    def norm(s):
+        return " ".join(re.sub(r"[^\w\s]", " ", s.lower()).split())
 
     def private(self, line):
-        """A line, or any sentence in it, that quotes a never-open note."""
+        """A line that quotes a never-open note: a whole line, or one of its sentences anywhere in it."""
         if privacy.has_private_text(line, self.keys):
             return True
-        return any(self.key(s) in self.sentences for s in self.split(line))
+        n = " " + self.norm(line) + " "
+        return any(" " + s + " " in n for s in self.sentences)
 
     def __call__(self, text, limit=None):
         text = text if text.endswith("\n") else text + "\n"
@@ -306,9 +306,15 @@ def cmd_inbox(a):
 
 def cmd_prepare(a):
     # Read (and so remove from the inbox) every input file first, whatever happens next.
-    problem_text = take_input(a.problem_file, a.project) if a.problem_file else ""
-    context_text = take_input(a.context_file, a.project) if a.context_file else ""
-    seeds_text = take_input(a.seeds, a.project) if a.seeds else ""
+    texts, errors = {}, []
+    for key, path in (("problem", a.problem_file), ("context", a.context_file), ("seeds", a.seeds)):
+        try:
+            texts[key] = take_input(path, a.project) if path else ""
+        except RunError as e:
+            errors.append(str(e))
+    if errors:
+        raise RunError("; ".join(errors))
+    problem_text, context_text, seeds_text = texts["problem"], texts["context"], texts["seeds"]
     p = dreamctl.resolve(a.project)
     mem = Path(p["memory"])
     if not mem.is_dir():

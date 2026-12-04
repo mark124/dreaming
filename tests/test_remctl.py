@@ -235,7 +235,13 @@ check("full index does not set every distance to 0.3", dists and any(d != 0.3 fo
 flt = remctl.Filter({"SECRET_PLAN.MD", "diary_notes.md"}, mem)
 check("quoted hidden sentence inside a longer line is dropped",
       "Do not share" not in flt("Earlier we said: Do not share this plan with anyone. Then we moved on.\n"))
+check("quoted hidden sentence with no colon is dropped",
+      "share this plan" not in flt("He told me do not share this plan with anyone and left\n"))
 check("ordinary text passes the filter", "email list" in flt("Working on the email list.\n"))
+cf4 = inbox / "context.txt"
+cf4.write_text("private summary of the chat\n", encoding="utf-8")
+o, r = rem("prepare", "--day", "--problem-file", str(inbox / "missing.txt"), "--context-file", str(cf4))
+check("inbox context removed even when the problem file is missing", o and "error" in o and not cf4.exists(), r.stdout)
 # inbox files are removed even when prepare stops early
 cf3 = inbox / "context.txt"
 cf3.write_text("private summary of the chat\n", encoding="utf-8")
