@@ -5,10 +5,11 @@ same notes to make new ideas: a cheap generator writes many short dreams,
 each seeded by a live problem plus one "medium-distance" note that holds a
 real asset; a strict judge keeps at most two, and names one unowned risk.
 
+  python remctl.py inbox             print (and create) the inbox folder for input files
   python remctl.py prepare [--day] [--problem-file F] [--context-file F] [--seeds F]
                                      copy + filter memory, pick seeds and asset notes
-  python remctl.py search-in RUN     REM with web search on: stage the judge's short idea
-                                     descriptions in a separate folder for the prior-art agent
+  python remctl.py search-in RUN     REM with web search on: stage the judge's generic
+                                     one-line idea descriptions in a separate folder
   python remctl.py search-out RUN    hand the prior-art results back to the judge
   python remctl.py finish RUN        check the journal, record what was shown
   python remctl.py feedback RUN --dream A --keep|--discard [--reason-file F]
@@ -16,18 +17,18 @@ real asset; a strict judge keeps at most two, and names one unowned risk.
   python remctl.py journal [--json] [--all]
                                      list recent finished journals and their verdicts
 
-RUN may be a run folder name or its full path; it must be a run of this
-project. Every command takes --project DIR (default: current folder). Files
-live beside the filing pass's, in ~/.claude-dreaming/<project-slug>/:
-rem_runs/ and rem_feedback.jsonl.
+Input files (problem, context, reason) are best written to the inbox folder;
+files read from there are deleted once read. RUN is a run folder name (or its
+full path); it must be a run of this project. Every command takes --project
+DIR (default: current folder). Files live beside the filing pass's, in
+~/.claude-dreaming/<project-slug>/: inbox/, rem_runs/ and rem_feedback.jsonl.
 
 Web search is OFF unless config.json sets "rem_web_search": true. Even then
-the searching agent is given only the judge's one-line idea descriptions in
-its own folder, never the memory copy.
+the searching agent is given only filtered one-line idea descriptions in its
+own folder, never the memory copy.
 
 Pairing is a heuristic: asset notes are picked at a medium word distance from
-the problem's home note (not linked to it, some shared words), after research
-that found "mostly familiar plus one unusual ingredient" combinations do well.
+the problem's home note (not linked to it, some shared words).
 """
 import argparse
 import json
@@ -56,9 +57,10 @@ PAPERWORK = re.compile(r"\b(submitted|deadline|due|registered|portal|invoice|w-9
 LINK = re.compile(r"\[\[([^\]|#]+)|\]\(([^)#]+?\.md)(?:#[^)]*)?\)")
 TARGET_DISTANCE = 0.85
 NIGHT = {"problems": 3, "assets_per_problem": 8, "dreams_per_problem": 4, "shown_max": 2}
-DAY = {"problems": 1, "assets_per_problem": 6, "dreams_per_problem": 6, "shown_max": 1}
-NO_NIGHTMARE = re.compile(r"(no nightmare|not applicable|none\b|n/a)", re.I)
+DAY = {"problems": 1, "assets_per_problem": 8, "dreams_per_problem": 6, "shown_max": 1}
+NO_NIGHTMARE = re.compile(r"^(no (clear )?nightmare\b.*|not applicable\b.*|none\.?|n/a\.?)$", re.I)
 RUN_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{6}_(night|day)(~\d+)?$")
+SEARCH_LINE = re.compile(r"^- (D\d+):[ \t]+(\S.*)$", re.M)
 
 
 class RunError(Exception):
@@ -94,12 +96,18 @@ def meta(text):
     return (d.group(1).strip().strip('"') if d else ""), (t.group(1).lower() if t else ""), (m.group(1) if m else "")
 
 
-def load_notes(view):
+def load_notes(view, source):
+    """Notes in the agents' copy; recency from frontmatter `modified:` or else the source file's time."""
     notes = {}
     for p in sorted(Path(view).glob("*.md")):
         text = p.read_text(encoding="utf-8", errors="replace")
         desc, typ, mod = meta(text)
-        notes[p.stem.lower()] = dict(file=p.name, desc=desc, type=typ, modified=mod or "0000",
+        if not mod:
+            try:
+                mod = datetime.fromtimestamp((Path(source) / p.name).stat().st_mtime, timezone.utc).strftime("%Y-%m-%d")
+            except OSError:
+                mod = "0000"
+        notes[p.stem.lower()] = dict(file=p.name, desc=desc, type=typ, modified=mod,
                                      links=links(text), words=words(desc + " " + text[:3000]),
                                      asset=len(ASSET.findall(text)) - len(PAPERWORK.findall(text)))
     nbr = {k: set() for k in notes}
@@ -121,12 +129,18 @@ def distance(notes, nbr, x, y):
     return 1.0 - len(wx & wy) / max(1, len(wx | wy))
 
 
+def off_target(notes, nbr, x, y):
+    """How far a pair is from 'medium distance'. Notes sharing no words at all rank last."""
+    d = distance(notes, nbr, x, y)
+    return abs(d - TARGET_DISTANCE) + (1.0 if d >= 1.0 else 0.0)
+
+
 def verdicts(home):
     """The latest verdict for each (run, dream): later answers replace earlier ones."""
     v = {}
     f = Path(home) / "rem_feedback.jsonl"
     if f.exists():
-        for line in f.read_text(encoding="utf-8").splitlines():
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
                 r = json.loads(line)
                 v[(r["run"], r["dream"])] = r
@@ -144,29 +158,43 @@ def feedback_weights(home):
     return w
 
 
+class Filter:
+    """Removes never-open names (patterns) and lines that quote a never-open note (hashes)
+    from any free text before it enters an agents' folder. Filters first, cuts second."""
+
+    def __init__(self, skip, memory):
+        self.pats = privacy.patterns(skip)
+        hidden = [p for p in Path(memory).rglob("*.md") if p.name.lower() in skip and privacy.safe_note(p, memory)]
+        self.keys = privacy.fingerprints(hidden)
+
+    def __call__(self, text, limit=None):
+        text = text if text.endswith("\n") else text + "\n"
+        kept = "".join(ln for ln in text.splitlines(keepends=True) if not privacy.has_private_text(ln, self.keys))
+        if self.pats:
+            kept = privacy.scrub_text(kept, self.pats)[0]
+        return kept[:limit] if limit else kept
+
+
 def nightmare_body(journal):
     m = re.search(r"^## Nightmare[ \t]*\n(.*?)(?=^## |\Z)", journal, re.M | re.S)
     body = " ".join(m.group(1).split()) if m else ""
     return "" if not body or NO_NIGHTMARE.match(body) else body
 
 
-def past_nightmares(rem_runs, pats, limit=10):
-    """Nightmares of earlier FINISHED night runs, filtered through today's never-open list,
-    so the judge does not raise the same risk twice."""
+def past_nightmares(rem_runs, clean, limit=10):
+    """Nightmares of earlier FINISHED night runs, filtered against today's never-open list."""
     found = []
     for rj in sorted(Path(rem_runs).glob("*_night*/run.json"), reverse=True):
         try:
             info = json.loads(rj.read_text(encoding="utf-8"))
-        except ValueError:
+        except (OSError, ValueError):
             continue
         j = rj.parent / "agent" / "DREAM_JOURNAL.md"
-        if not info.get("finished") or not j.is_file():
+        if not isinstance(info, dict) or not info.get("finished") or not j.is_file():
             continue
-        body = nightmare_body(j.read_text(encoding="utf-8", errors="replace"))
+        body = " ".join(clean(nightmare_body(j.read_text(encoding="utf-8", errors="replace"))).split())[:400]
         if body:
-            body, _ = privacy.scrub_text(body[:400] + "\n", pats) if pats else (body[:400], 0)
-            if body.strip():
-                found.append(f"- {rj.parent.name}: {body.strip()}")
+            found.append(f"- {rj.parent.name}: {body}")
         if len(found) >= limit:
             break
     return found
@@ -179,12 +207,25 @@ def pick_home(notes, cands, text):
     return best if best and w & notes[best]["words"] else None
 
 
-def read_lines(path):
-    return [ln.strip() for ln in Path(path).read_text(encoding="utf-8").splitlines() if ln.strip()]
+def inbox_dir(project):
+    d = Path(dreamctl.resolve(project)["home"]) / "inbox"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
-def scrubbed(text, pats):
-    return privacy.scrub_text(text, pats)[0] if pats else text
+def take_input(path, project):
+    """Read an input file; delete it if it sits in this project's inbox."""
+    f = Path(path)
+    try:
+        text = f.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        raise RunError(f"cannot read {path}: {e.strerror or e}")
+    try:
+        if f.resolve().parent == inbox_dir(project).resolve():
+            f.unlink()
+    except OSError:
+        pass
+    return text
 
 
 def new_run(rem_runs, day):
@@ -202,17 +243,32 @@ def new_run(rem_runs, day):
 
 
 def get_run(project, run_arg):
-    """A run folder of THIS project's rem_runs, given by name or path; never a symlink."""
+    """A run folder of THIS project's rem_runs, given by bare name or full path; never a symlink."""
     p = dreamctl.resolve(project)
     rem_runs = (Path(p["home"]) / "rem_runs").resolve()
-    name = Path(run_arg).name
-    run = rem_runs / name
-    if not RUN_NAME.match(name) or run.is_symlink() or not run.is_dir() \
+    given = Path(run_arg)
+    run = rem_runs / given.name
+    if given != Path(given.name) and given.resolve() != run.resolve():
+        raise RunError(f"run path is outside this project's rem_runs folder: {run_arg}")
+    if not RUN_NAME.match(given.name) or run.is_symlink() or not run.is_dir() \
             or run.resolve().parent != rem_runs or not (run / "run.json").is_file():
         raise RunError(f"not a REM or daydream run of this project: {run_arg}")
-    if Path(run_arg).is_absolute() and Path(run_arg).resolve() != run.resolve():
-        raise RunError(f"run path is outside this project's rem_runs folder: {run_arg}")
     return p, run
+
+
+def run_info(run):
+    try:
+        info = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise RunError(f"run.json is unreadable in {run.name}: {e}")
+    if not isinstance(info, dict):
+        raise RunError(f"run.json is not an object in {run.name}")
+    return info
+
+
+def cmd_inbox(a):
+    dreamctl.out({"inbox": str(inbox_dir(a.project))})
+    return 0
 
 
 def cmd_prepare(a):
@@ -228,23 +284,34 @@ def cmd_prepare(a):
         return dreamctl.out({"error": "never-open entries match no note; fix the profile or config first",
                              "unmatched": unmatched}) or 2
     skip = set(matched)
-    pats = privacy.patterns(skip)
+    clean = Filter(skip, mem)
 
-    # Seeds are read and checked before anything is written.
-    seeds = [{"problem": t, "home": None} for t in (a.problem or [])]
+    # Inputs are read, filtered and checked before anything is written.
+    raw_problems = list(a.problem or [])
     if a.problem_file:
-        seeds += [{"problem": t, "home": None} for t in read_lines(a.problem_file)]
+        raw_problems += [ln for ln in take_input(a.problem_file, a.project).splitlines() if ln.strip()]
+    seeds = []
+    for t in raw_problems:
+        t2 = " ".join(clean(str(t)).split())[:500]
+        if not t2:
+            raise RunError("a problem was empty, or named or quoted a never-open note; reword it")
+        seeds.append({"problem": t2, "home": None})
     if a.seeds:
-        raw = json.loads(Path(a.seeds).read_text(encoding="utf-8"))
-        if not isinstance(raw, list) or not all(isinstance(s, dict) and (s.get("problem") or s.get("home")) for s in raw):
-            return dreamctl.out({"error": "--seeds must be a JSON list of {problem, home} objects"}) or 2
-        seeds += [{"problem": s.get("problem"), "home": s.get("home")} for s in raw]
+        try:
+            raw = json.loads(take_input(a.seeds, a.project))
+        except ValueError:
+            raise RunError("--seeds is not valid JSON")
+        if not isinstance(raw, list) or not all(isinstance(s, dict) for s in raw) or \
+                not all(isinstance(s.get("problem") or s.get("home"), str) for s in raw):
+            raise RunError("--seeds must be a JSON list of {problem, home} objects with text values")
+        for s in raw:
+            t2 = " ".join(clean(s["problem"]).split())[:500] if isinstance(s.get("problem"), str) else None
+            if s.get("problem") and not t2:
+                raise RunError("a seed problem named or quoted a never-open note; reword it")
+            seeds.append({"problem": t2, "home": s.get("home") if isinstance(s.get("home"), str) else None})
     if len(seeds) > mode["problems"]:
-        return dreamctl.out({"error": f"at most {mode['problems']} problem(s) in this mode", "given": len(seeds)}) or 2
-    for s in seeds:
-        if s["problem"]:
-            s["problem"] = " ".join(scrubbed(s["problem"] + "\n", pats).split())[:500]
-    context = scrubbed(Path(a.context_file).read_text(encoding="utf-8")[:2000], pats) if a.context_file else ""
+        raise RunError(f"at most {mode['problems']} problem(s) in this mode (got {len(seeds)})")
+    context = clean(take_input(a.context_file, a.project), 2000) if a.context_file else ""
 
     rem_runs = Path(p["home"]) / "rem_runs"
     run = new_run(rem_runs, a.day)
@@ -254,88 +321,97 @@ def cmd_prepare(a):
         dreamctl.copy_md(mem, view, skip)
         lines_scrubbed = dreamctl.scrub_view(view, skip)
         if p["profile"]:
-            prof = Path(p["profile"]).read_text(encoding="utf-8", errors="replace")
-            (stage / "profile.md").write_text(scrubbed(prof, pats), encoding="utf-8")
+            prof = privacy.strip_never_open_section(privacy.read_text_any(p["profile"]))
+            (stage / "profile.md").write_text(clean(prof), encoding="utf-8")
         if context.strip():
             (stage / "context.md").write_text(context, encoding="utf-8")
 
-        notes, nbr = load_notes(view)
-        typed = [k for k, n in notes.items() if not NOT_A_HALF.match(n["file"]) and n["type"] == "project"]
-        cands = typed or [k for k, n in notes.items() if not NOT_A_HALF.match(n["file"])]
+        notes, nbr = load_notes(view, mem)
+        halves = [k for k, n in notes.items() if not NOT_A_HALF.match(n["file"])]
+        homes = [k for k in halves if notes[k]["type"] == "project"] or halves
         fw = feedback_weights(p["home"])
 
         def asset_score(k):
             return notes[k]["asset"] + fw.get(notes[k]["file"].lower(), 0)
 
         if not seeds:  # no problem named: recent notes; the generator states each one's open problem
-            recent = sorted(cands, key=lambda k: notes[k]["modified"], reverse=True)[:mode["problems"] * 4]
+            recent = sorted(homes, key=lambda k: notes[k]["modified"], reverse=True)[:mode["problems"] * 4]
             for k in random.Random(a.seed).sample(recent, min(mode["problems"], len(recent))):
                 seeds.append({"problem": None, "home": notes[k]["file"]})
+        if not seeds:
+            raise RunError("no notes to dream on")
 
         problems = []
         for s in seeds:
             home = None
             if s.get("home"):
-                want = str(s["home"]).replace("\\", "/").split("/")[-1].lower()
+                want = s["home"].replace("\\", "/").split("/")[-1].lower()
                 home = next((k for k, n in notes.items() if n["file"].lower() == want), None)
                 if not home:
                     raise RunError(f"seed home note is not in the memory copy: {s['home']}")
             elif s["problem"]:
-                home = pick_home(notes, cands, s["problem"])
-            pool = [y for y in cands if y != home and (not home or y not in nbr[home])]
+                home = pick_home(notes, homes, s["problem"])
+            pool = [y for y in halves if y != home and (not home or y not in nbr[home])]
             pool = [y for y in pool if asset_score(y) > 0] or pool
             if home:
-                pool = sorted(pool, key=lambda y: abs(distance(notes, nbr, home, y) - TARGET_DISTANCE))[:40]
+                pool = sorted(pool, key=lambda y: off_target(notes, nbr, home, y))[:40]
             picks = sorted(pool, key=asset_score, reverse=True)[:mode["assets_per_problem"]]
+            if not picks:
+                raise RunError("not enough notes to pair with the problem")
             problems.append({"problem": s["problem"] or "(state the open problem in the home note)",
                              "home": notes[home]["file"] if home else None,
+                             "dreams": min(mode["dreams_per_problem"], len(picks)),
                              "asset_notes": [{"file": notes[y]["file"],
                                               "distance": round(distance(notes, nbr, home, y), 3) if home else None}
                                              for y in picks]})
         if not a.day:
-            nm = past_nightmares(rem_runs, pats)
+            nm = past_nightmares(rem_runs, clean)
             (stage / "past_nightmares.md").write_text(
                 "Risks already raised in earlier journals (do not raise again):\n" + ("\n".join(nm) or "- none") + "\n",
                 encoding="utf-8")
         plan = {"mode": "day" if a.day else "night", "created": now().isoformat(timespec="seconds"),
-                "dreams_per_problem": mode["dreams_per_problem"], "shown_max": mode["shown_max"],
-                "web_search": web, "problems": problems}
+                "shown_max": mode["shown_max"], "web_search": web, "problems": problems}
         dreamctl.write_atomic(stage / "seeds.json", json.dumps(plan, indent=1, ensure_ascii=False))
         stage.rename(run / "agent")  # the agents' folder appears only once fully staged
-    except Exception as e:
-        shutil.rmtree(run, ignore_errors=True)
-        if isinstance(e, RunError):
-            return dreamctl.out({"error": str(e)}) or 2
+    except BaseException:
+        shutil.rmtree(run, ignore_errors=True)  # never leave a half-staged run behind
         raise
     agent = run / "agent"
     dreamctl.write_atomic(run / "run.json", json.dumps({"mode": plan["mode"], "project": p["project"],
                                                          "created": plan["created"], "hidden": len(skip),
                                                          "lines_scrubbed": lines_scrubbed, "web_search": web,
                                                          "shown_max": plan["shown_max"]}, indent=1))
-    dreamctl.out({"run": str(run), "agent_dir": str(agent), "mode": plan["mode"], "notes_in_view": len(notes),
-                  "hidden_notes": len(skip), "lines_scrubbed": lines_scrubbed, "problems": problems,
-                  "dreams_total": len(problems) * mode["dreams_per_problem"], "shown_max": mode["shown_max"],
-                  "web_search": web, "feedback_rows_used": len(fw)})
+    dreamctl.out({"run": str(run), "run_name": run.name, "agent_dir": str(agent), "mode": plan["mode"],
+                  "notes_in_view": len(notes), "hidden_notes": len(skip), "lines_scrubbed": lines_scrubbed,
+                  "problems": problems, "dreams_total": sum(pr["dreams"] for pr in problems),
+                  "shown_max": mode["shown_max"], "web_search": web, "feedback_rows_used": len(fw)})
     return 0
 
 
 def cmd_search_in(a):
-    _, run = get_run(a.project, a.run)
-    src = run / "agent" / "prior_art_in.md"
-    if not json.loads((run / "run.json").read_text(encoding="utf-8")).get("web_search"):
+    p, run = get_run(a.project, a.run)
+    if not run_info(run).get("web_search"):
         raise RunError("web search is off for this run")
-    if not src.is_file():
-        raise RunError("the judge wrote no prior_art_in.md")
-    text = src.read_text(encoding="utf-8", errors="replace")
-    items = re.findall(r"^- \S", text, re.M)
-    if not 0 < len(items) <= 5:
-        raise RunError(f"prior_art_in.md must list 1 to 5 ideas, one '- ' line each (found {len(items)})")
+    src = run / "agent" / "prior_art_in.md"
+    text = src.read_text(encoding="utf-8", errors="replace") if src.is_file() else ""
+    mem = Path(p["memory"])
+    matched, _ = dreamctl.never_open_list(p["profile"], p["config"], mem)
+    clean = Filter(set(matched), mem)
+    lines = []
+    for did, desc in SEARCH_LINE.findall(text):
+        desc = re.sub(r"[\w.\-]+\.md\b", "", desc)          # never a note file name
+        desc = " ".join(clean(desc).split())[:240]
+        if len(desc) >= 12:
+            lines.append(f"- {did}: {desc}")
     out = run / "search"
     if out.exists():
         shutil.rmtree(out)
+    if not lines:
+        dreamctl.out({"search_dir": None, "ideas": 0})
+        return 0
     out.mkdir()
-    (out / "prior_art_in.md").write_text(text[:4000], encoding="utf-8")
-    dreamctl.out({"search_dir": str(out), "ideas": len(items)})
+    (out / "prior_art_in.md").write_text("\n".join(lines[:5]) + "\n", encoding="utf-8")
+    dreamctl.out({"search_dir": str(out), "ideas": len(lines[:5])})
     return 0
 
 
@@ -360,10 +436,10 @@ def _has_nightmare(journal):
 def cmd_finish(a):
     _, run = get_run(a.project, a.run)
     j = run / "agent" / "DREAM_JOURNAL.md"
-    if not j.is_file() or not j.read_text(encoding="utf-8", errors="replace").strip():
+    text = j.read_text(encoding="utf-8", errors="replace") if j.is_file() else ""
+    if not text.strip():
         raise RunError("the judge wrote no DREAM_JOURNAL.md")
-    text = j.read_text(encoding="utf-8", errors="replace")
-    info = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    info = run_info(run)
     shown = _shown(text)
     warnings = []
     ids = [i for i, _ in shown]
@@ -375,37 +451,41 @@ def cmd_finish(a):
     info.update(finished=now().isoformat(timespec="seconds"), shown=[{"id": i, "title": t} for i, t in shown],
                 has_nightmare=nightmare)
     dreamctl.write_atomic(run / "run.json", json.dumps(info, indent=1, ensure_ascii=False))
-    dreamctl.out({"run": str(run), "journal": str(j), "shown": info["shown"], "nightmare": nightmare,
-                  "warnings": warnings})
+    dreamctl.out({"run": str(run), "run_name": run.name, "journal": str(j), "shown": info["shown"],
+                  "nightmare": nightmare, "warnings": warnings})
     return 0
 
 
 def cmd_feedback(a):
     p, run = get_run(a.project, a.run)
-    info = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    info = run_info(run)
     dream = a.dream.strip().upper()
     if not info.get("finished"):
         raise RunError("this run is not finished; run finish first")
-    if dream not in {s["id"] for s in info.get("shown", [])}:
+    if dream not in {s.get("id") for s in info.get("shown", [])}:
         raise RunError(f"dream {dream} was not shown in this run")
-    reason = " ".join(Path(a.reason_file).read_text(encoding="utf-8").split())[:300] if a.reason_file else ""
-    seeds = json.loads((run / "agent" / "seeds.json").read_text(encoding="utf-8"))
-    offered = {n["file"].lower(): n["file"] for pr in seeds["problems"] for n in pr["asset_notes"]}
+    reason = " ".join(take_input(a.reason_file, a.project).split())[:300] if a.reason_file else ""
+    try:
+        seeds = json.loads((run / "agent" / "seeds.json").read_text(encoding="utf-8"))
+        offered = [n["file"] for pr in seeds["problems"] for n in pr["asset_notes"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        offered = []
     jp = run / "agent" / "DREAM_JOURNAL.md"
     journal = jp.read_text(encoding="utf-8", errors="replace")
-    m = re.search(r"^## Dream %s:.*?\n\*(.+?)\*" % re.escape(dream), journal, re.M)
-    cited = [offered[t.lower()] for t in re.findall(r"[\w.\-]+\.md", m.group(1) if m else "") if t.lower() in offered]
+    parts = re.split(r"(?=^## )", journal, flags=re.M)
+    section = next((x for x in parts if re.match(r"## Dream %s:" % re.escape(dream), x)), "")
+    first_italic = re.search(r"^\*(.+?)\*[ \t]*$", section, re.M)
+    where = (first_italic.group(1) if first_italic else section).lower()
+    cited = sorted((f for f in offered if f.lower() in where), key=lambda f: where.index(f.lower()))
     row = {"time": now().isoformat(timespec="seconds"), "run": run.name, "dream": dream,
            "verdict": "keep" if a.keep else "discard", "reason": reason, "asset_notes": cited[:1]}
     box = "- [x] Keep  - [ ] Discard" if a.keep else "- [ ] Keep  - [x] Discard"
-    parts = re.split(r"(?=^## )", journal, flags=re.M)
     for i, part in enumerate(parts):
         if re.match(r"## Dream %s:" % re.escape(dream), part):
             parts[i] = re.sub(r"- \[.\] Keep[ \t]+- \[.\] Discard[ \t]+Reason:[^\n]*",
                               lambda _m: f"{box}   Reason: (recorded {row['time'][:10]})", part)
     dreamctl.write_atomic(jp, "".join(parts))  # the reason itself stays out of the agents' folder
-    home = Path(p["home"])
-    with open(home / "rem_feedback.jsonl", "a", encoding="utf-8") as f:
+    with open(Path(p["home"]) / "rem_feedback.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
     dreamctl.out(row)
     return 0
@@ -416,14 +496,17 @@ def cmd_journal(a):
     v = verdicts(home)
     rows = []
     for rj in sorted((home / "rem_runs").glob("*/run.json"), reverse=True):
-        info = json.loads(rj.read_text(encoding="utf-8"))
-        if not info.get("finished") and not a.all:
+        try:
+            info = json.loads(rj.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(info, dict) or (not info.get("finished") and not a.all):
             continue
         run = rj.parent
         rows.append({"run": run.name, "path": str(run), "mode": info.get("mode"), "finished": info.get("finished"),
                      "journal": str(run / "agent" / "DREAM_JOURNAL.md"), "nightmare": info.get("has_nightmare"),
-                     "shown": [dict(s, verdict=v.get((run.name, s["id"]), {}).get("verdict", "open"))
-                               for s in info.get("shown", [])]})
+                     "shown": [dict(s, verdict=v.get((run.name, s.get("id")), {}).get("verdict", "open"))
+                               for s in info.get("shown", []) if isinstance(s, dict)]})
         if len(rows) >= a.limit:
             break
     if a.json:
@@ -450,6 +533,7 @@ def main():
         sp.set_defaults(fn=fn)
         return sp
 
+    add("inbox", cmd_inbox)
     sp = add("prepare", cmd_prepare)
     sp.add_argument("--day", action="store_true", help="daydream: one problem, quick, no web search")
     sp.add_argument("--problem", action="append", help="a live problem in plain words (repeatable)")

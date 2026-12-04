@@ -36,10 +36,12 @@ Everything stays on your machine, under `~/.claude-dreaming/<project>/` (or `DRE
 - `config.json`, `state.json` (how far each transcript was read) and your profile;
 - one folder per pass, holding the rendered chunks, the agents' findings and proposals, a copy of
   your notes from before the pass, and reports;
-- for the idea stages, one folder per REM or daydream run (`rem_runs/`): a copy of your notes, the
+- for the idea stages, one folder per REM or daydream run (`rem_runs/`): a copy of your notes and
+  of your profile (without its never-open list), the run settings (`seeds.json`, `run.json`), the
   problem text, the daydream context lines, filtered excerpts of earlier nightmares, the raw
-  dreams, the judge's notes, any search lines and results, and the journal; and your Keep/Discard
-  answers with their reasons (`rem_feedback.jsonl`).
+  dreams, the judge's notes, any search lines and results, and the journal; your Keep/Discard
+  answers with their reasons (`rem_feedback.jsonl`); and `inbox/`, where input text waits only
+  until the controller reads it.
 
 Nothing is deleted automatically; remove run folders when you no longer need to undo a pass.
 If you set `archive_dest`, processed transcripts are zipped to that folder, which you choose.

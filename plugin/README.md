@@ -67,8 +67,8 @@ more creative.)
   seems to be handling. The result is `DREAM_JOURNAL.md`.
 - `/dreaming:daydream [problem]`: the quick daytime version for what you are
   stuck on now: one problem, about 6 dreams, at most one shown, no web search
-  and no nightmare. Two agents, one after the other (about two minutes in our
-  tests).
+  and no nightmare. Two agents, one after the other (about two minutes in one
+  test run).
 - `/dreaming:dream-journal`: see recent journals and mark each idea Keep or
   Discard with a one-line reason. Later runs lean toward the notes behind
   kept ideas and away from discarded ones. Your reasons are kept in
@@ -86,15 +86,20 @@ The idea agents are given a copy of memory with the never-open notes removed,
 the same as the filing pass, plus the problem text you give and (daydream) a
 few lines on what you are working on, both filtered the same way. Text from
 earlier journals is filtered again against today's never-open list before it
-is reused. Agents are *told* to read only their folder; that is an
-instruction, not a sandbox. Removing a note does not catch its content
+is reused, and lines that quote a never-open note are dropped. The idea agents
+are set to start without your user, project and local CLAUDE.md files
+(Claude Code's `omitClaudeMd`; managed policy files, and CLAUDE.md files in
+folders an agent works in, may still load). Agents are *told* to read only
+their folder; that is an instruction, not a sandbox. Input text you give
+(problems, context, reasons) is written to `inbox/` in the dreaming home and
+deleted as soon as it is read. Removing a note does not catch its content
 retold in other words in other notes. Ideas are suggestions: the plugin never
 acts on one.
 
 ## Files
 - Per project: `~/.claude-dreaming/<project>/` holds `config.json`,
-  `state.json` and `runs/`, and for the idea stages `rem_runs/` and
-  `rem_feedback.jsonl`. It sits outside `~/.claude` because Claude Code
+  `state.json` and `runs/`, and for the idea stages `inbox/`, `rem_runs/`
+  and `rem_feedback.jsonl`. It sits outside `~/.claude` because Claude Code
   protects that folder from agent writes. Set `DREAMING_HOME` to move it.
 - `~/.claude-dreaming/profile.md`: who the memory serves, what is worth
   keeping, and notes the agents must never see.
@@ -194,8 +199,9 @@ user scope and Claude Code 2.1.314 or later.
     python tests/test_remctl.py     # the idea stages' controller
 
 ## Privacy
-Dreaming collects nothing and sends nothing to Rowset LLC or anyone else; your transcripts and
-notes stay on your machine and reach Claude only through your own Claude Code session. Details:
+Dreaming collects nothing for Rowset LLC and runs no server. Your transcripts and notes stay on
+your machine and reach Claude only through your own Claude Code session. If you turn on prior-art
+search for the REM stage, short generic idea descriptions also go to a web search service. Details:
 [Privacy](https://github.com/mark124/dreaming/blob/main/PRIVACY.md).
 
 ## License
