@@ -1,13 +1,19 @@
 {
   "name": "dreaming",
   "displayName": "Dreaming",
-  "version": "0.1.3",
-  "description": "Keeps Claude's memory notes true to what happened. Reads past session transcripts, checks each memory note against them, and proposes careful, evidence-backed corrections for you to approve.",
+  "version": "0.2.0",
+  "description": "Keeps Claude's memory notes true to what happened, and dreams up ideas from them. Reads past session transcripts and proposes careful, evidence-backed corrections; the REM and daydream stages recombine your notes into a short journal of buildable ideas for you to keep or discard.",
   "author": {
     "name": "Mark C. Johnson",
     "email": "mark@rowset.co"
   },
   "license": "MIT",
   "privacyPolicyUrl": "https://github.com/mark124/dreaming/blob/main/PRIVACY.md",
-  "keywords": ["memory", "transcripts", "dreaming", "notes"]
+  "keywords": [
+    "memory",
+    "transcripts",
+    "dreaming",
+    "notes",
+    "ideas"
+  ]
 }

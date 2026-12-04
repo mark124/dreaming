@@ -40,12 +40,47 @@ Then, in a project that has Claude memory notes:
   you approve.
 - `/dreaming:dream-setup`: show where files live, create settings and a
   profile, and optionally schedule a nightly propose-only pass.
+- `/dreaming:rem`, `/dreaming:daydream`, `/dreaming:dream-journal`: the idea
+  stages (below).
 
 `/dreaming:dream-review` shows whether proposals are waiting.
 
+## Dreaming up ideas (REM and daydream)
+The filing pass keeps memory true. Two more stages use the same notes to make
+new ideas, inspired by how sleep is thought to work: a problem seeded before
+"sleep", memories that rarely meet brought together, and a strict check on
+waking. (Inspired by, not a model of the brain; no claim that it makes anyone
+more creative.)
+
+- `/dreaming:rem [problem] ...`: up to 3 live problems (yours, or open
+  problems the agents find in your most recent notes). Each is paired with
+  notes that hold a real asset (something built, a dataset, an audience) at a
+  *medium* distance: not linked to the problem's note, sharing some words.
+  Research on idea generation finds "mostly familiar plus one unusual
+  ingredient" beats pairing things at random. One cheap agent (Haiku) writes
+  about 12 short dreams, each a three-sentence story with an idea and how it
+  works. One judge (Sonnet) drops near-copies, drops dreams that break the
+  rules written in your notes (dead ideas, things already built, an idea that
+  would stand just as well without your asset), searches the web separately
+  for each survivor's purpose and its method, ranks them in pairs, and shows
+  at most 2. It also names one "nightmare": a risk your notes show that nobody
+  seems to be handling. The result is `DREAM_JOURNAL.md`.
+- `/dreaming:daydream [problem]`: the quick daytime version for what you are
+  stuck on now: one problem, about 6 dreams, the single best one shown, no
+  web searches and no nightmare. A minute or two.
+- `/dreaming:dream-journal`: see recent journals and mark each idea Keep or
+  Discard with a one-line reason. Later runs lean toward the notes behind
+  kept ideas and away from discarded ones.
+
+The idea agents see only a copy of memory with the never-open notes removed,
+the same as the filing pass. Searches use generic topic words, never names or
+private details from your notes (by instruction). Ideas are suggestions: the
+plugin never acts on one.
+
 ## Files
 - Per project: `~/.claude-dreaming/<project>/` holds `config.json`,
-  `state.json` and `runs/`. It sits outside `~/.claude` because Claude Code
+  `state.json` and `runs/`, and for the idea stages `rem_runs/` and
+  `rem_feedback.jsonl`. It sits outside `~/.claude` because Claude Code
   protects that folder from agent writes. Set `DREAMING_HOME` to move it.
 - `~/.claude-dreaming/profile.md`: who the memory serves, what is worth
   keeping, and notes the agents must never see.
@@ -142,6 +177,7 @@ user scope and Claude Code 2.1.314 or later.
 
 ## Tests
     python tests/test_dreamctl.py   # from the repository root: checks of the non-AI steps, in a temp folder
+    python tests/test_remctl.py     # the idea stages' controller
 
 ## Privacy
 Dreaming collects nothing and sends nothing to Rowset LLC or anyone else; your transcripts and

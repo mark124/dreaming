@@ -9,7 +9,7 @@
     {
       "name": "dreaming",
       "source": "./plugin",
-      "description": "Keeps Claude's memory notes true to what happened: reads past session transcripts and proposes evidence-backed corrections for you to approve."
+      "description": "Keeps Claude's memory notes true to what happened, and dreams up ideas from them: evidence-backed corrections plus a short journal of buildable ideas, for you to approve."
     }
   ]
 }
