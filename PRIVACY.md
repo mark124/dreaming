@@ -1,7 +1,8 @@
 # Privacy
 
-**Dreaming collects nothing for Rowset LLC and sends nothing to anyone.** There is no
-telemetry, no update check, no analytics and no server. The plugin's scripts import only the
+**Dreaming collects nothing for Rowset LLC.** There is no telemetry, no update check, no analytics
+and no server. The only places your data goes are your own Claude Code session (below) and, only if
+you turn prior-art search on, a web search service (below). The plugin's scripts import only the
 Python standard library and open no network connections. Nothing is sent to Rowset LLC.
 
 ## What it reads
@@ -22,19 +23,23 @@ the run's own folder: the rendered transcript chunks and a copy of your memory n
 
 How Anthropic handles that traffic is set by your Claude account's terms, not by this plugin.
 
-**Web searches (REM stage only).** In `/dreaming:rem`, the judge agent runs web searches through
-Claude Code's own web search tool to check whether an idea already exists: at most two per idea,
-ten per run. It is told to use generic topic words only, never names, emails, company names or
-private details from your notes; this is an instruction to the agent, not a filter the plugin can
-enforce. `/dreaming:daydream` and the filing pass make no web searches.
+**Web searches (off unless you turn them on).** If you set `"rem_web_search": true` in a project's
+`config.json`, `/dreaming:rem` checks whether its ideas already exist. The judge writes one generic
+line per surviving idea (at most 5); a separate agent that is given only those lines, not your
+notes, searches with Claude Code's web search tool, at most two searches per idea. Those lines, and
+the search words chosen from them, go to the search service. The agents are told to leave out
+names, companies, places and private details; that is an instruction, not a filter the plugin can
+enforce. `/dreaming:daydream` and the filing pass never search.
 
 ## What it stores, and where
 Everything stays on your machine, under `~/.claude-dreaming/<project>/` (or `DREAMING_HOME`):
 - `config.json`, `state.json` (how far each transcript was read) and your profile;
 - one folder per pass, holding the rendered chunks, the agents' findings and proposals, a copy of
   your notes from before the pass, and reports;
-- for the idea stages, one folder per REM or daydream run (`rem_runs/`, with a copy of your notes,
-  the raw dreams and the journal) and your Keep/Discard answers (`rem_feedback.jsonl`).
+- for the idea stages, one folder per REM or daydream run (`rem_runs/`): a copy of your notes, the
+  problem text, the daydream context lines, filtered excerpts of earlier nightmares, the raw
+  dreams, the judge's notes, any search lines and results, and the journal; and your Keep/Discard
+  answers with their reasons (`rem_feedback.jsonl`).
 
 Nothing is deleted automatically; remove run folders when you no longer need to undo a pass.
 If you set `archive_dest`, processed transcripts are zipped to that folder, which you choose.
