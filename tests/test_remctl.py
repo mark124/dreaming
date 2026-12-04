@@ -159,7 +159,7 @@ check("day: no past nightmares carried", not (a6 / "past_nightmares.md").exists(
 ctx = (a6 / "context.md").read_text(encoding="utf-8") if (a6 / "context.md").exists() else ""
 check("day: context staged; hidden name and quoted hidden line removed",
       "giveaway" in ctx and "secret_plan" not in ctx and "Do not share" not in ctx, ctx)
-check("kept/discarded note weights used", out6["feedback_rows_used"] == 1)
+check("kept/discarded note weights used", out6["feedback_verdicts_used"] == 1)
 (a6 / "DREAM_JOURNAL.md").write_text("# J\n## Dream A: X   (problem 1)\n*a.md*\n\n## Nightmare\nNot applicable (daydream).\n",
                                      encoding="utf-8")
 o6f, r = rem("finish", out6["run_name"])
@@ -223,6 +223,38 @@ o, r = rem("prepare", "--seeds", textfile("s2.json", json.dumps({"a": 1})))
 check("malformed seeds refused before staging", o and "error" in o and set(Path(p["home"], "rem_runs").iterdir()) == after)
 o, r = rem("prepare", "--problem-file", str(tmp / "missing.txt"))
 check("missing input file gives a clean error", o and "error" in o, r.stdout + r.stderr)
+
+# ---- round-3 regressions
+# a full index (links every note) must not make every pair "close"
+idx = "\n".join(f"- [[{f.stem}]]" for f in mem.glob("*.md") if f.name != "MEMORY.md")
+note(mem, "MEMORY.md", "index", idx, typ="index")
+o, r = rem("prepare", "--problem-file", pf)
+dists = [n["distance"] for n in o["problems"][0]["asset_notes"]] if o and "problems" in o else []
+check("full index does not set every distance to 0.3", dists and any(d != 0.3 for d in dists), dists)
+# a hidden note's sentence inside a longer line is caught; upper-case names still work
+flt = remctl.Filter({"SECRET_PLAN.MD", "diary_notes.md"}, mem)
+check("quoted hidden sentence inside a longer line is dropped",
+      "Do not share" not in flt("Earlier we said: Do not share this plan with anyone. Then we moved on.\n"))
+check("ordinary text passes the filter", "email list" in flt("Working on the email list.\n"))
+# inbox files are removed even when prepare stops early
+cf3 = inbox / "context.txt"
+cf3.write_text("private summary of the chat\n", encoding="utf-8")
+pf3 = inbox / "problem.txt"
+pf3.write_text("one\ntwo\n", encoding="utf-8")
+o, r = rem("prepare", "--day", "--problem-file", str(pf3), "--context-file", str(cf3))
+check("inbox emptied even when prepare refuses", o and "error" in o and not cf3.exists() and not pf3.exists(), r.stdout)
+# an em-dash dream heading still parses
+check("em-dash dream heading parses", remctl._shown("## Dream A — Tap-to-call page\n") == [("A", "Tap-to-call page")])
+# search-out caps web text
+cfgf.write_text(json.dumps({"rem_web_search": True}), encoding="utf-8")
+o9, r = rem("prepare", "--problem-file", pf)
+(Path(o9["agent_dir"]) / "prior_art_in.md").write_text("- D1: phone line that explains recipes to cooks\n",
+                                                       encoding="utf-8")
+o, r = rem("search-in", o9["run_name"])
+(Path(o["search_dir"]) / "prior_art.md").write_text("x" * 20000, encoding="utf-8")
+rem("search-out", o9["run_name"])
+check("search results capped", len((Path(o9["agent_dir"]) / "prior_art.md").read_text(encoding="utf-8")) <= 8000)
+cfgf.unlink()
 
 # ---- a never-open line that matches nothing stops the run
 PROFILE.write_text("# Profile\n## Never open or describe these notes\nsecret_plan.md\nmisspelt_note.md\n", encoding="utf-8")

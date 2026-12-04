@@ -112,8 +112,10 @@ def load_notes(view, source):
                                      asset=len(ASSET.findall(text)) - len(PAPERWORK.findall(text)))
     nbr = {k: set() for k in notes}
     for k, n in notes.items():
+        if NOT_A_HALF.match(n["file"]):  # an index links everything; it must not make every pair "close"
+            continue
         for o in n["links"]:
-            if o in notes and o != k:
+            if o in notes and o != k and not NOT_A_HALF.match(notes[o]["file"]):
                 nbr[k].add(o)
                 nbr[o].add(k)
     return notes, nbr
@@ -163,21 +165,49 @@ class Filter:
     from any free text before it enters an agents' folder. Filters first, cuts second."""
 
     def __init__(self, skip, memory):
+        skip = {s.lower() for s in skip}
         self.pats = privacy.patterns(skip)
         hidden = [p for p in Path(memory).rglob("*.md") if p.name.lower() in skip and privacy.safe_note(p, memory)]
         self.keys = privacy.fingerprints(hidden)
+        self.sentences = set()   # hashes of each longer sentence of a hidden note, not only whole lines
+        for p in hidden:
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for s in self.split(text):
+                self.sentences.add(self.key(s))
+
+    @staticmethod
+    def split(text):
+        return [s for s in (" ".join(x.split()).strip(" \"'`*>-") for x in
+                            re.split(r"(?<=[.!?;:])\s+|\n", text)) if len(s) >= 20]
+
+    @staticmethod
+    def key(s):
+        return privacy._line_key(s.rstrip(".!?;:"))
+
+    def private(self, line):
+        """A line, or any sentence in it, that quotes a never-open note."""
+        if privacy.has_private_text(line, self.keys):
+            return True
+        return any(self.key(s) in self.sentences for s in self.split(line))
 
     def __call__(self, text, limit=None):
         text = text if text.endswith("\n") else text + "\n"
-        kept = "".join(ln for ln in text.splitlines(keepends=True) if not privacy.has_private_text(ln, self.keys))
+        kept = "".join(ln for ln in text.splitlines(keepends=True) if not self.private(ln))
         if self.pats:
             kept = privacy.scrub_text(kept, self.pats)[0]
         return kept[:limit] if limit else kept
 
 
-def nightmare_body(journal):
+def nightmare_section(journal):
     m = re.search(r"^## Nightmare[ \t]*\n(.*?)(?=^## |\Z)", journal, re.M | re.S)
-    body = " ".join(m.group(1).split()) if m else ""
+    return m.group(1) if m else ""
+
+
+def nightmare_body(journal):
+    body = " ".join(nightmare_section(journal).split())
     return "" if not body or NO_NIGHTMARE.match(body) else body
 
 
@@ -192,7 +222,10 @@ def past_nightmares(rem_runs, clean, limit=10):
         j = rj.parent / "agent" / "DREAM_JOURNAL.md"
         if not isinstance(info, dict) or not info.get("finished") or not j.is_file():
             continue
-        body = " ".join(clean(nightmare_body(j.read_text(encoding="utf-8", errors="replace"))).split())[:400]
+        text = j.read_text(encoding="utf-8", errors="replace")
+        if not nightmare_body(text):
+            continue
+        body = " ".join(clean(nightmare_section(text)).split())[:400]  # filter first, then join and cut
         if body:
             found.append(f"- {rj.parent.name}: {body}")
         if len(found) >= limit:
@@ -272,6 +305,10 @@ def cmd_inbox(a):
 
 
 def cmd_prepare(a):
+    # Read (and so remove from the inbox) every input file first, whatever happens next.
+    problem_text = take_input(a.problem_file, a.project) if a.problem_file else ""
+    context_text = take_input(a.context_file, a.project) if a.context_file else ""
+    seeds_text = take_input(a.seeds, a.project) if a.seeds else ""
     p = dreamctl.resolve(a.project)
     mem = Path(p["memory"])
     if not mem.is_dir():
@@ -288,8 +325,7 @@ def cmd_prepare(a):
 
     # Inputs are read, filtered and checked before anything is written.
     raw_problems = list(a.problem or [])
-    if a.problem_file:
-        raw_problems += [ln for ln in take_input(a.problem_file, a.project).splitlines() if ln.strip()]
+    raw_problems += [ln for ln in problem_text.splitlines() if ln.strip()]
     seeds = []
     for t in raw_problems:
         t2 = " ".join(clean(str(t)).split())[:500]
@@ -298,7 +334,7 @@ def cmd_prepare(a):
         seeds.append({"problem": t2, "home": None})
     if a.seeds:
         try:
-            raw = json.loads(take_input(a.seeds, a.project))
+            raw = json.loads(seeds_text)
         except ValueError:
             raise RunError("--seeds is not valid JSON")
         if not isinstance(raw, list) or not all(isinstance(s, dict) for s in raw) or \
@@ -311,7 +347,7 @@ def cmd_prepare(a):
             seeds.append({"problem": t2, "home": s.get("home") if isinstance(s.get("home"), str) else None})
     if len(seeds) > mode["problems"]:
         raise RunError(f"at most {mode['problems']} problem(s) in this mode (got {len(seeds)})")
-    context = clean(take_input(a.context_file, a.project), 2000) if a.context_file else ""
+    context = clean(context_text, 2000) if context_text else ""
 
     rem_runs = Path(p["home"]) / "rem_runs"
     run = new_run(rem_runs, a.day)
@@ -373,18 +409,21 @@ def cmd_prepare(a):
                 "shown_max": mode["shown_max"], "web_search": web, "problems": problems}
         dreamctl.write_atomic(stage / "seeds.json", json.dumps(plan, indent=1, ensure_ascii=False))
         stage.rename(run / "agent")  # the agents' folder appears only once fully staged
+        dreamctl.write_atomic(run / "run.json", json.dumps({"mode": plan["mode"], "project": p["project"],
+                                                             "created": plan["created"], "hidden": len(skip),
+                                                             "lines_scrubbed": lines_scrubbed, "web_search": web,
+                                                             "shown_max": plan["shown_max"]}, indent=1))
+    except OSError as e:
+        shutil.rmtree(run, ignore_errors=True)
+        raise RunError(f"could not stage the run: {e}")
     except BaseException:
         shutil.rmtree(run, ignore_errors=True)  # never leave a half-staged run behind
         raise
     agent = run / "agent"
-    dreamctl.write_atomic(run / "run.json", json.dumps({"mode": plan["mode"], "project": p["project"],
-                                                         "created": plan["created"], "hidden": len(skip),
-                                                         "lines_scrubbed": lines_scrubbed, "web_search": web,
-                                                         "shown_max": plan["shown_max"]}, indent=1))
     dreamctl.out({"run": str(run), "run_name": run.name, "agent_dir": str(agent), "mode": plan["mode"],
                   "notes_in_view": len(notes), "hidden_notes": len(skip), "lines_scrubbed": lines_scrubbed,
                   "problems": problems, "dreams_total": sum(pr["dreams"] for pr in problems),
-                  "shown_max": mode["shown_max"], "web_search": web, "feedback_rows_used": len(fw)})
+                  "shown_max": mode["shown_max"], "web_search": web, "feedback_verdicts_used": len(verdicts(p["home"]))})
     return 0
 
 
@@ -420,13 +459,15 @@ def cmd_search_out(a):
     src = run / "search" / "prior_art.md"
     if not src.is_file():
         raise RunError("the prior-art agent wrote no prior_art.md")
-    shutil.copyfile(src, run / "agent" / "prior_art.md")
+    text = src.read_text(encoding="utf-8", errors="replace")[:8000]  # web-derived: capped, and data only
+    (run / "agent" / "prior_art.md").write_text(text, encoding="utf-8")
     dreamctl.out({"copied": str(run / "agent" / "prior_art.md")})
     return 0
 
 
 def _shown(journal):
-    return re.findall(r"^## Dream ([A-Z]):[ \t]*(.+?)[ \t]*(?:\(problem[^)\n]*\))?[ \t]*$", journal, re.M)
+    return re.findall(r"^## Dream ([A-Z])[ \t]*[:\u2014\u2013-][ \t]*(.+?)[ \t]*(?:\(problem[^)\n]*\))?[ \t]*$",
+                      journal, re.M)
 
 
 def _has_nightmare(journal):
@@ -443,6 +484,8 @@ def cmd_finish(a):
     shown = _shown(text)
     warnings = []
     ids = [i for i, _ in shown]
+    if not shown and re.search(r"^## Dream\b", text, re.M):
+        warnings.append("the journal has dream headings this script could not read; verdicts cannot be recorded")
     if len(set(ids)) != len(ids):
         warnings.append("the journal repeats a dream letter")
     if len(shown) > info.get("shown_max", 2):
@@ -471,9 +514,12 @@ def cmd_feedback(a):
     except (OSError, ValueError, KeyError, TypeError):
         offered = []
     jp = run / "agent" / "DREAM_JOURNAL.md"
-    journal = jp.read_text(encoding="utf-8", errors="replace")
+    try:
+        journal = jp.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        raise RunError(f"cannot read the journal: {e}")
     parts = re.split(r"(?=^## )", journal, flags=re.M)
-    section = next((x for x in parts if re.match(r"## Dream %s:" % re.escape(dream), x)), "")
+    section = next((x for x in parts if re.match(r"## Dream %s\b" % re.escape(dream), x)), "")
     first_italic = re.search(r"^\*(.+?)\*[ \t]*$", section, re.M)
     where = (first_italic.group(1) if first_italic else section).lower()
     cited = sorted((f for f in offered if f.lower() in where), key=lambda f: where.index(f.lower()))
@@ -481,7 +527,7 @@ def cmd_feedback(a):
            "verdict": "keep" if a.keep else "discard", "reason": reason, "asset_notes": cited[:1]}
     box = "- [x] Keep  - [ ] Discard" if a.keep else "- [ ] Keep  - [x] Discard"
     for i, part in enumerate(parts):
-        if re.match(r"## Dream %s:" % re.escape(dream), part):
+        if re.match(r"## Dream %s\b" % re.escape(dream), part):
             parts[i] = re.sub(r"- \[.\] Keep[ \t]+- \[.\] Discard[ \t]+Reason:[^\n]*",
                               lambda _m: f"{box}   Reason: (recorded {row['time'][:10]})", part)
     dreamctl.write_atomic(jp, "".join(parts))  # the reason itself stays out of the agents' folder

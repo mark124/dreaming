@@ -25,8 +25,9 @@ How Anthropic handles that traffic is set by your Claude account's terms, not by
 
 **Web searches (off unless you turn them on).** If you set `"rem_web_search": true` in a project's
 `config.json`, `/dreaming:rem` checks whether its ideas already exist. The judge writes one generic
-line per surviving idea (at most 5); a separate agent that is given only those lines, not your
-notes, searches with Claude Code's web search tool, at most two searches per idea. Those lines, and
+line per surviving idea (at most 5), the controller filters them again, and a separate agent with
+no file access is given only those lines and searches with Claude Code's web search tool, at most
+two searches per idea. Those lines, and
 the search words chosen from them, go to the search service. The agents are told to leave out
 names, companies, places and private details; that is an instruction, not a filter the plugin can
 enforce. `/dreaming:daydream` and the filing pass never search.
@@ -44,6 +45,8 @@ Everything stays on your machine, under `~/.claude-dreaming/<project>/` (or `DRE
   until the controller reads it.
 
 Nothing is deleted automatically; remove run folders when you no longer need to undo a pass.
+Old REM and daydream run folders keep the copy of your notes made at the time, including notes you
+mark never-open later; delete those run folders if that matters to you.
 If you set `archive_dest`, processed transcripts are zipped to that folder, which you choose.
 Local transcripts are deleted only if you turn on `prune_after_days`.
 

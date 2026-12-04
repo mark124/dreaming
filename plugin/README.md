@@ -56,10 +56,11 @@ more creative.)
   problems the agents find in your most recent notes). Each is paired with
   notes that hold a real asset (something built, a dataset, an audience) at a
   *medium* distance: not linked to the problem's note, sharing some words.
-  This is a heuristic, after research that found combinations of mostly
-  familiar material plus one unusual piece do well; it is not proven to beat
-  random pairing for your notes. One cheap agent (Haiku) writes about 12 short
-  dreams, each a three-sentence story with an idea and how it works. A judge
+  This is a heuristic, after a study of scientific papers that found the
+  most-cited ones combine mostly familiar material with a few unusual pairings
+  (Uzzi et al., *Science* 2013); it is not proven to beat random pairing for
+  your notes. One cheap agent (Haiku) writes 4 short dreams per problem (up to
+  12), each a three-sentence story with an idea and how it works. A judge
   (Sonnet, no web access) drops near-copies and dreams that break the rules
   written in your notes (dead ideas, things already built, an idea that would
   stand just as well without your asset), ranks the rest in pairs and shows at
@@ -68,7 +69,8 @@ more creative.)
 - `/dreaming:daydream [problem]`: the quick daytime version for what you are
   stuck on now: one problem, about 6 dreams, at most one shown, no web search
   and no nightmare. Two agents, one after the other (about two minutes in one
-  test run).
+  test run). REM and daydream start only when you type the command; Claude
+  will not start them on its own.
 - `/dreaming:dream-journal`: see recent journals and mark each idea Keep or
   Discard with a one-line reason. Later runs lean toward the notes behind
   kept ideas and away from discarded ones. Your reasons are kept in
@@ -76,9 +78,9 @@ more creative.)
 
 **Prior-art search is off unless you turn it on** (`"rem_web_search": true`
 in the project's `config.json`; REM only). Then the judge writes a one-line,
-generic description of each surviving idea (at most 5), and a separate agent
-that is given only those lines, not your notes, runs up to two web searches
-per idea. It is a limited check: a search that finds nothing is not proof that
+generic description of each surviving idea (at most 5); the controller
+filters those lines again, and a separate agent with no file access at all is
+given only those lines and runs up to two web searches per idea. It is a limited check: a search that finds nothing is not proof that
 nothing exists, and the one-line descriptions themselves are sent to the
 search service.
 
